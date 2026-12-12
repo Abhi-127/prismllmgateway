@@ -1,0 +1,11 @@
+__pycache__/
+.DS_Store
+*.sqlite
+*.sqlite3
+*.db
+
+.env
+target/
+.idea/
+*.iml
+*.db
