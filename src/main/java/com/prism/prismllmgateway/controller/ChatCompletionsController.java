@@ -22,8 +22,11 @@ public class ChatCompletionsController {
     }
 
     @PostMapping(value = "/v1/chat/completions", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<String> chatCompletions(@RequestBody Map<String, Object> body) {
-        GatewayService.GatewayResult result = gatewayService.handleChatCompletion(body);
+    public ResponseEntity<String> chatCompletions(
+            @RequestHeader(value = "Authorization", required = false) String authHeader,
+            @RequestBody Map<String, Object> body
+    ) {
+        GatewayService.GatewayResult result = gatewayService.handleChatCompletion(authHeader, body);
 
         return ResponseEntity.status(result.statusCode())
                 .header("x-prism-provider", result.provider())
