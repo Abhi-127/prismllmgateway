@@ -4,23 +4,38 @@ import com.prism.prismllmgateway.config.PrismDataLoader;
 import com.prism.prismllmgateway.entity.VirtualKeyEntity;
 import com.prism.prismllmgateway.exception.PrismApiException;
 import com.prism.prismllmgateway.provider.ProviderAdapter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.Locale;
-import java.util.Map;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 
 @Service
 public class GatewayService {
 
     public record GatewayResult(int statusCode, String body, String provider, String cacheStatus, boolean fallback, String costUsd) {}
+    public record StreamResult(StreamingResponseBody body, String provider, String cacheStatus, boolean fallback) {}
 
     private final PrismDataLoader dataLoader;
     private final ProviderAdapter providerAdapter;
     private final TenantGuardService tenantGuard;
     private final ObjectMapper objectMapper;
+
+    @Value("${prism.provider.mode:mock}")
+    private String providerMode;
+
+    @Value("${openrouter.api.key:}")
+    private String openRouterApiKey;
+
+    @Value("${openrouter.base.url:https://openrouter.ai/api/v1}")
+    private String openRouterBaseUrl;
 
     public GatewayService(PrismDataLoader dataLoader, ProviderAdapter providerAdapter,
                           TenantGuardService tenantGuard, ObjectMapper objectMapper) {
@@ -31,58 +46,147 @@ public class GatewayService {
     }
 
     public GatewayResult handleChatCompletion(String authHeader, Map<String, Object> requestBody) {
-        String requestedModel = String.valueOf(requestBody.getOrDefault("model", ""));
-        if (requestedModel.isBlank()) {
-            throw new PrismApiException(HttpStatus.NOT_FOUND, "not_found_error", "Missing model name");
-        }
-
+        String requestedModel = validateModelName(requestBody);
         VirtualKeyEntity tenant = tenantGuard.authorizeAndReserve(authHeader, requestedModel);
+        List<String> chain = buildCandidateChain(requestedModel);
+
         double actualCost = 0.0;
         try {
-            String resolvedModel = resolvePrimaryModel(requestedModel);
-            String providerName = resolvedModel.startsWith("beta") ? "beta" : "alpha";
+            for (int i = 0; i < chain.size(); i++) {
+                String candidateModel = chain.get(i);
+                boolean isFallback = (i > 0);
+                try {
+                    Target target = resolveTarget(candidateModel);
+                    ProviderAdapter.ProviderResponse resp = executeWithRetry(() -> {
+                        ProviderAdapter.ProviderResponse r = providerAdapter.chatCompletion(
+                                target.providerName(), target.baseUrl(), target.apiKey(), target.upstreamModel(), requestBody
+                        );
+                        if (r.statusCode() >= 500 || r.statusCode() == 429) {
+                            throw new RuntimeException("Transient status " + r.statusCode());
+                        }
+                        return r;
+                    });
 
-            JsonNode providerNode = findProvider(providerName);
-            ProviderAdapter.ProviderResponse resp = providerAdapter.chatCompletion(
-                    providerName,
-                    providerNode.get("base_url").asString(),
-                    providerNode.get("api_key").asString(),
-                    resolvedModel,
-                    requestBody
-            );
-
-            actualCost = computeCostUsd(resolvedModel, resp.rawBody());
-            String costStr = String.format(Locale.US, "%.8f", actualCost);
-            return new GatewayResult(resp.statusCode(), resp.rawBody(), providerName + "/" + resolvedModel, "miss", false, costStr);
+                    actualCost = computeCostUsd(candidateModel, resp.rawBody());
+                    String costStr = String.format(Locale.US, "%.8f", actualCost);
+                    return new GatewayResult(resp.statusCode(), resp.rawBody(),
+                            target.providerName() + "/" + target.upstreamModel(), "miss", isFallback, costStr);
+                } catch (Exception ignored) {
+                    // Try next fallback in chain
+                }
+            }
+            throw new PrismApiException(HttpStatus.BAD_GATEWAY, "upstream_error", "All upstream providers failed");
         } finally {
             tenantGuard.reconcileCost(tenant.getVirtualKey(), actualCost);
         }
     }
 
-    private String resolvePrimaryModel(String aliasOrModel) {
+    public StreamResult handleStreamingChatCompletion(String authHeader, Map<String, Object> requestBody) {
+        String requestedModel = validateModelName(requestBody);
+        VirtualKeyEntity tenant = tenantGuard.authorizeAndReserve(authHeader, requestedModel);
+        List<String> chain = buildCandidateChain(requestedModel);
+
+        for (int i = 0; i < chain.size(); i++) {
+            String candidateModel = chain.get(i);
+            boolean isFallback = (i > 0);
+            try {
+                Target target = resolveTarget(candidateModel);
+                InputStream upstreamStream = executeWithRetry(() ->
+                        providerAdapter.streamChatCompletion(
+                                target.providerName(), target.baseUrl(), target.apiKey(), target.upstreamModel(), requestBody
+                        )
+                );
+
+                StreamingResponseBody responseBody = outputStream -> {
+                    double finalCost = 0.0;
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(upstreamStream, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            if (line.isBlank()) continue;
+                            outputStream.write((line + "\n\n").getBytes(StandardCharsets.UTF_8));
+                            outputStream.flush();
+
+                            if (line.startsWith("data: ") && !line.equals("data: [DONE]")) {
+                                double chunkCost = computeCostUsd(candidateModel, line.substring(6));
+                                if (chunkCost > 0) finalCost = chunkCost;
+                            }
+                        }
+                    } finally {
+                        tenantGuard.reconcileCost(tenant.getVirtualKey(), finalCost);
+                    }
+                };
+
+                return new StreamResult(responseBody, target.providerName() + "/" + target.upstreamModel(), "miss", isFallback);
+            } catch (Exception ignored) {
+                // Try next fallback in chain
+            }
+        }
+        tenantGuard.reconcileCost(tenant.getVirtualKey(), 0.0);
+        throw new PrismApiException(HttpStatus.BAD_GATEWAY, "upstream_error", "All upstream providers failed for streaming");
+    }
+
+    private String validateModelName(Map<String, Object> requestBody) {
+        String model = String.valueOf(requestBody.getOrDefault("model", ""));
+        if (model.isBlank()) throw new PrismApiException(HttpStatus.NOT_FOUND, "not_found_error", "Missing model name");
+        return model;
+    }
+
+    private List<String> buildCandidateChain(String aliasOrModel) {
         JsonNode aliases = dataLoader.getGatewayConfig().get("model_aliases");
         if (aliases.has(aliasOrModel) && aliases.get(aliasOrModel).has("primary")) {
-            return aliases.get(aliasOrModel).get("primary").asString();
+            List<String> chain = new ArrayList<>();
+            chain.add(aliases.get(aliasOrModel).get("primary").asString());
+            if (aliases.get(aliasOrModel).has("fallbacks")) {
+                for (JsonNode fb : aliases.get(aliasOrModel).get("fallbacks")) chain.add(fb.asString());
+            }
+            return chain;
         }
-        if (dataLoader.getModelPricing().has(aliasOrModel)) {
-            return aliasOrModel;
-        }
+        if (dataLoader.getModelPricing().has(aliasOrModel)) return List.of(aliasOrModel);
         throw new PrismApiException(HttpStatus.NOT_FOUND, "not_found_error", "Unknown model or alias: " + aliasOrModel);
     }
 
-    private JsonNode findProvider(String name) {
-        for (JsonNode p : dataLoader.getGatewayConfig().get("providers")) {
-            if (name.equals(p.get("name").asString())) return p;
+    private record Target(String providerName, String baseUrl, String apiKey, String upstreamModel) {}
+
+    private Target resolveTarget(String pricingModel) {
+        if ("openrouter".equalsIgnoreCase(providerMode) && openRouterApiKey != null && !openRouterApiKey.isBlank()) {
+            String orModel = pricingModel.contains("large") ? "openai/gpt-4o" : "openai/gpt-4o-mini";
+            return new Target("openrouter", openRouterBaseUrl, openRouterApiKey, orModel);
         }
-        throw new PrismApiException(HttpStatus.BAD_GATEWAY, "upstream_error", "Unknown provider: " + name);
+        String providerName = pricingModel.startsWith("beta") ? "beta" : "alpha";
+        for (JsonNode p : dataLoader.getGatewayConfig().get("providers")) {
+            if (providerName.equals(p.get("name").asString())) {
+                return new Target(providerName, p.get("base_url").asString(), p.get("api_key").asString(), pricingModel);
+            }
+        }
+        throw new PrismApiException(HttpStatus.BAD_GATEWAY, "upstream_error", "Unknown provider: " + providerName);
     }
 
-    private double computeCostUsd(String model, String rawBody) {
+    private <T> T executeWithRetry(java.util.concurrent.Callable<T> action) throws Exception {
+        int maxAttempts = dataLoader.getGatewayConfig().get("retry").get("max_attempts").asInt(3);
+        long delayMs = dataLoader.getGatewayConfig().get("retry").get("initial_backoff_ms").asLong(200);
+        int multiplier = dataLoader.getGatewayConfig().get("retry").get("backoff_multiplier").asInt(2);
+
+        Exception lastEx = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                return action.call();
+            } catch (Exception e) {
+                lastEx = e;
+                if (attempt < maxAttempts) {
+                    Thread.sleep(delayMs);
+                    delayMs *= multiplier;
+                }
+            }
+        }
+        throw lastEx;
+    }
+
+    private double computeCostUsd(String model, String rawJson) {
         try {
-            JsonNode root = objectMapper.readTree(rawBody);
+            JsonNode root = objectMapper.readTree(rawJson);
             JsonNode usage = root.get("usage");
             JsonNode price = dataLoader.getModelPricing().get(model);
-            if (usage == null || price == null) return 0.0;
+            if (usage == null || usage.isNull() || price == null) return 0.0;
 
             long promptTokens = usage.has("prompt_tokens") ? usage.get("prompt_tokens").asLong() : 0;
             long completionTokens = usage.has("completion_tokens") ? usage.get("completion_tokens").asLong() : 0;
