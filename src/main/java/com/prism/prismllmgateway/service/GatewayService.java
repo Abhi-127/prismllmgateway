@@ -26,6 +26,8 @@ public class GatewayService {
     private final PrismDataLoader dataLoader;
     private final ProviderAdapter providerAdapter;
     private final TenantGuardService tenantGuard;
+    private final PromptDifficultyRouter difficultyRouter;
+    private final SemanticCacheService semanticCache;
     private final ObjectMapper objectMapper;
 
     @Value("${prism.provider.mode:mock}")
@@ -38,20 +40,41 @@ public class GatewayService {
     private String openRouterBaseUrl;
 
     public GatewayService(PrismDataLoader dataLoader, ProviderAdapter providerAdapter,
-                          TenantGuardService tenantGuard, ObjectMapper objectMapper) {
+                          TenantGuardService tenantGuard, PromptDifficultyRouter difficultyRouter,
+                          SemanticCacheService semanticCache, ObjectMapper objectMapper) {
         this.dataLoader = dataLoader;
         this.providerAdapter = providerAdapter;
         this.tenantGuard = tenantGuard;
+        this.difficultyRouter = difficultyRouter;
+        this.semanticCache = semanticCache;
         this.objectMapper = objectMapper;
     }
 
     public GatewayResult handleChatCompletion(String authHeader, Map<String, Object> requestBody) {
         String requestedModel = validateModelName(requestBody);
         VirtualKeyEntity tenant = tenantGuard.authorizeAndReserve(authHeader, requestedModel);
-        List<String> chain = buildCandidateChain(requestedModel);
+        String promptText = extractPromptText(requestBody);
+
+        String effectiveTier = requestedModel;
+        if ("auto".equals(requestedModel)) {
+            PromptDifficultyRouter.RoutingDecision decision = difficultyRouter.classify(promptText);
+            effectiveTier = decision.tier();
+        }
 
         double actualCost = 0.0;
         try {
+            // 1. Semantic Cache Check (per virtual key & tier)
+            if (tenant.isCacheEnabled() && !promptText.isBlank()) {
+                Optional<SemanticCacheService.CacheHit> hit = semanticCache.lookup(
+                        tenant.getVirtualKey(), effectiveTier, promptText, tenant.getSimilarityThreshold()
+                );
+                if (hit.isPresent()) {
+                    return new GatewayResult(200, hit.get().responseBody(), hit.get().provider(), "hit", false, "0");
+                }
+            }
+
+            // 2. Upstream Provider Call with Retries + Failover
+            List<String> chain = buildCandidateChain(effectiveTier);
             for (int i = 0; i < chain.size(); i++) {
                 String candidateModel = chain.get(i);
                 boolean isFallback = (i > 0);
@@ -68,11 +91,15 @@ public class GatewayService {
                     });
 
                     actualCost = computeCostUsd(candidateModel, resp.rawBody());
+                    String providerHeader = target.providerName() + "/" + target.upstreamModel();
+
+                    if (tenant.isCacheEnabled() && resp.statusCode() == 200 && !promptText.isBlank()) {
+                        semanticCache.store(tenant.getVirtualKey(), effectiveTier, promptText, resp.rawBody(), providerHeader);
+                    }
+
                     String costStr = String.format(Locale.US, "%.8f", actualCost);
-                    return new GatewayResult(resp.statusCode(), resp.rawBody(),
-                            target.providerName() + "/" + target.upstreamModel(), "miss", isFallback, costStr);
+                    return new GatewayResult(resp.statusCode(), resp.rawBody(), providerHeader, "miss", isFallback, costStr);
                 } catch (Exception ignored) {
-                    // Try next fallback in chain
                 }
             }
             throw new PrismApiException(HttpStatus.BAD_GATEWAY, "upstream_error", "All upstream providers failed");
@@ -84,8 +111,11 @@ public class GatewayService {
     public StreamResult handleStreamingChatCompletion(String authHeader, Map<String, Object> requestBody) {
         String requestedModel = validateModelName(requestBody);
         VirtualKeyEntity tenant = tenantGuard.authorizeAndReserve(authHeader, requestedModel);
-        List<String> chain = buildCandidateChain(requestedModel);
+        String effectiveTier = "auto".equals(requestedModel)
+                ? difficultyRouter.classify(extractPromptText(requestBody)).tier()
+                : requestedModel;
 
+        List<String> chain = buildCandidateChain(effectiveTier);
         for (int i = 0; i < chain.size(); i++) {
             String candidateModel = chain.get(i);
             boolean isFallback = (i > 0);
@@ -105,7 +135,6 @@ public class GatewayService {
                             if (line.isBlank()) continue;
                             outputStream.write((line + "\n\n").getBytes(StandardCharsets.UTF_8));
                             outputStream.flush();
-
                             if (line.startsWith("data: ") && !line.equals("data: [DONE]")) {
                                 double chunkCost = computeCostUsd(candidateModel, line.substring(6));
                                 if (chunkCost > 0) finalCost = chunkCost;
@@ -115,14 +144,26 @@ public class GatewayService {
                         tenantGuard.reconcileCost(tenant.getVirtualKey(), finalCost);
                     }
                 };
-
                 return new StreamResult(responseBody, target.providerName() + "/" + target.upstreamModel(), "miss", isFallback);
             } catch (Exception ignored) {
-                // Try next fallback in chain
             }
         }
         tenantGuard.reconcileCost(tenant.getVirtualKey(), 0.0);
         throw new PrismApiException(HttpStatus.BAD_GATEWAY, "upstream_error", "All upstream providers failed for streaming");
+    }
+
+    @SuppressWarnings("unchecked")
+    private String extractPromptText(Map<String, Object> requestBody) {
+        Object msgsObj = requestBody.get("messages");
+        if (!(msgsObj instanceof List<?> list)) return "";
+        StringBuilder sb = new StringBuilder();
+        for (Object item : list) {
+            if (item instanceof Map<?, ?> m && m.get("content") != null) {
+                if (!sb.isEmpty()) sb.append("\n");
+                sb.append(m.get("content"));
+            }
+        }
+        return sb.toString().trim();
     }
 
     private String validateModelName(Map<String, Object> requestBody) {
