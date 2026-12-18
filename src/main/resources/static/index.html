@@ -1,0 +1,792 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Prism — Enterprise LLM Gateway Console</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+    <style>
+        :root {
+          --bg: #090d16;
+          --bg-elevated: #111827;
+          --bg-card: #131c2e;
+          --bg-hover: #1b2740;
+          --border: #1f2d47;
+          --text: #f1f5f9;
+          --text-muted: #94a3b8;
+          --accent: #6366f1;
+          --accent-soft: rgba(99, 102, 241, 0.14);
+          --emerald: #10b981;
+          --emerald-soft: rgba(16, 185, 129, 0.14);
+          --amber: #f59e0b;
+          --amber-soft: rgba(245, 158, 11, 0.14);
+          --rose: #f43f5e;
+          --rose-soft: rgba(244, 63, 94, 0.14);
+          --cyan: #06b6d4;
+          --cyan-soft: rgba(6, 182, 212, 0.14);
+          --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        }
+        [data-theme="light"] {
+          --bg: #f4f6fb;
+          --bg-elevated: #ffffff;
+          --bg-card: #ffffff;
+          --bg-hover: #f1f5f9;
+          --border: #e2e8f0;
+          --text: #0f172a;
+          --text-muted: #64748b;
+          --shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+          font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          background: var(--bg);
+          color: var(--text);
+          min-height: 100vh;
+          display: flex;
+          transition: background 0.2s, color 0.2s;
+        }
+
+        /* Sidebar */
+        .sidebar {
+          width: 248px;
+          background: var(--bg-elevated);
+          border-right: 1px solid var(--border);
+          padding: 22px 16px;
+          display: flex;
+          flex-direction: column;
+          gap: 24px;
+          position: fixed;
+          top: 0; bottom: 0; left: 0;
+          z-index: 20;
+        }
+        .brand {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 4px 8px;
+        }
+        .brand-logo {
+          width: 36px; height: 36px;
+          border-radius: 10px;
+          background: linear-gradient(135deg, #6366f1, #06b6d4);
+          display: grid; place-items: center;
+          font-weight: 800; color: #fff; font-size: 16px;
+          box-shadow: 0 0 20px rgba(99, 102, 241, 0.45);
+        }
+        .brand-title { font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+        .brand-sub { font-size: 11px; color: var(--text-muted); }
+
+        .nav { display: flex; flex-direction: column; gap: 6px; }
+        .nav-btn {
+          display: flex; align-items: center; gap: 10px;
+          width: 100%; padding: 11px 14px;
+          background: transparent; border: none; border-radius: 10px;
+          color: var(--text-muted); font-size: 14px; font-weight: 500;
+          cursor: pointer; text-align: left; transition: all 0.15s;
+        }
+        .nav-btn:hover { background: var(--bg-hover); color: var(--text); }
+        .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+        .sidebar-footer {
+          margin-top: auto;
+          padding: 14px;
+          border-radius: 12px;
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          font-size: 12px;
+          color: var(--text-muted);
+          line-height: 1.5;
+        }
+
+        /* Main Layout */
+        .main {
+          margin-left: 248px;
+          flex: 1;
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+        }
+        .topbar {
+          height: 68px;
+          background: var(--bg-elevated);
+          border-bottom: 1px solid var(--border);
+          padding: 0 28px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          position: sticky; top: 0; z-index: 10;
+        }
+        .topbar-left { display: flex; align-items: center; gap: 14px; }
+        .page-title { font-size: 18px; font-weight: 700; }
+        .live-pill {
+          display: inline-flex; align-items: center; gap: 7px;
+          padding: 5px 12px; border-radius: 999px;
+          background: var(--emerald-soft); color: var(--emerald);
+          font-size: 12px; font-weight: 600;
+        }
+        .pulse {
+          width: 8px; height: 8px; border-radius: 50%;
+          background: var(--emerald);
+          box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+          animation: pulse 1.8s infinite;
+        }
+        @keyframes pulse {
+          0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+          70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+          100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        .topbar-actions { display: flex; align-items: center; gap: 10px; }
+        .btn {
+          padding: 8px 14px; border-radius: 9px;
+          border: 1px solid var(--border);
+          background: var(--bg-card); color: var(--text);
+          font-size: 13px; font-weight: 500; cursor: pointer;
+          display: inline-flex; align-items: center; gap: 6px;
+          transition: all 0.15s;
+        }
+        .btn:hover { background: var(--bg-hover); }
+        .btn-primary {
+          background: var(--accent); border-color: var(--accent); color: #fff;
+        }
+        .btn-primary:hover { filter: brightness(1.1); background: var(--accent); }
+
+        .content { padding: 26px 28px 40px; max-width: 1440px; width: 100%; }
+        .view { display: none; }
+        .view.active { display: block; }
+
+        /* KPI Grid */
+        .kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+          gap: 18px;
+          margin-bottom: 24px;
+        }
+        .card {
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 14px;
+          padding: 20px;
+          box-shadow: var(--shadow);
+        }
+        .kpi-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; font-weight: 600; }
+        .kpi-value { font-size: 28px; font-weight: 800; margin: 10px 0 6px; letter-spacing: -0.5px; }
+        .kpi-sub { font-size: 12px; color: var(--text-muted); }
+
+        /* Charts & Grids */
+        .grid-2 {
+          display: grid;
+          grid-template-columns: 1.5fr 1fr;
+          gap: 18px;
+          margin-bottom: 24px;
+        }
+        .card-header {
+          display: flex; align-items: center; justify-content: space-between;
+          margin-bottom: 16px;
+        }
+        .card-title { font-size: 15px; font-weight: 700; }
+        .card-subtitle { font-size: 12px; color: var(--text-muted); }
+        .chart-box { position: relative; height: 240px; }
+
+        /* Provider Health Cards */
+        .provider-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+          gap: 16px;
+          margin-bottom: 24px;
+        }
+        .provider-card {
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 14px;
+          padding: 18px 20px;
+          display: flex; flex-direction: column; gap: 12px;
+        }
+        .provider-top { display: flex; align-items: center; justify-content: space-between; }
+        .provider-name { font-size: 16px; font-weight: 700; text-transform: capitalize; }
+        .provider-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .pm-label { font-size: 11px; color: var(--text-muted); }
+        .pm-val { font-size: 16px; font-weight: 700; margin-top: 2px; }
+
+        /* Badges */
+        .badge {
+          display: inline-flex; align-items: center; gap: 5px;
+          padding: 3px 10px; border-radius: 999px;
+          font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;
+        }
+        .b-green { background: var(--emerald-soft); color: var(--emerald); }
+        .b-cyan { background: var(--cyan-soft); color: var(--cyan); }
+        .b-amber { background: var(--amber-soft); color: var(--amber); }
+        .b-rose { background: var(--rose-soft); color: var(--rose); }
+        .b-indigo { background: var(--accent-soft); color: var(--accent); }
+
+        /* Tables */
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th {
+          text-align: left; padding: 11px 12px;
+          color: var(--text-muted); font-size: 11px;
+          text-transform: uppercase; letter-spacing: 0.5px;
+          border-bottom: 1px solid var(--border);
+          white-space: nowrap;
+        }
+        td {
+          padding: 12px;
+          border-bottom: 1px solid var(--border);
+          white-space: nowrap;
+        }
+        tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: var(--bg-hover); }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+
+        /* Filters & Playground */
+        .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        select, textarea, input {
+          background: var(--bg);
+          color: var(--text);
+          border: 1px solid var(--border);
+          border-radius: 9px;
+          padding: 9px 12px;
+          font-size: 13px;
+          font-family: inherit;
+        }
+        textarea { width: 100%; min-height: 110px; resize: vertical; line-height: 1.5; }
+        .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+        .preset-chip {
+          padding: 6px 12px; border-radius: 999px;
+          border: 1px solid var(--border); background: var(--bg);
+          color: var(--text-muted); font-size: 12px; cursor: pointer;
+          transition: all 0.15s;
+        }
+        .preset-chip:hover { border-color: var(--accent); color: var(--text); }
+        .pg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+        .header-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+        .response-pre {
+          background: var(--bg);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          padding: 14px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 12px;
+          white-space: pre-wrap;
+          word-break: break-word;
+          max-height: 360px;
+          overflow-y: auto;
+          line-height: 1.5;
+        }
+
+        @media (max-width: 980px) {
+          .sidebar { display: none; }
+          .main { margin-left: 0; }
+          .grid-2, .pg-grid { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+<aside class="sidebar">
+    <div class="brand">
+        <div class="brand-logo">P</div>
+        <div>
+            <div class="brand-title">PRISM GATEWAY</div>
+            <div class="brand-sub">AI Ops &amp; Semantic Cache</div>
+        </div>
+    </div>
+
+    <nav class="nav">
+        <button class="nav-btn active" onclick="switchView('overview', this)">Overview &amp; Analytics</button>
+        <button class="nav-btn" onclick="switchView('playground', this)">Live API Playground</button>
+        <button class="nav-btn" onclick="switchView('logs', this)">Request Audit Logs</button>
+    </nav>
+
+    <div class="sidebar-footer">
+        <div><strong>Engine:</strong> Java 25 &bull; Spring Boot 4</div>
+        <div><strong>Vector Store:</strong> PostgreSQL pgvector</div>
+        <div><strong>Embeddings:</strong> MiniLM-L6-v2 (Local)</div>
+    </div>
+</aside>
+
+<div class="main">
+    <header class="topbar">
+        <div class="topbar-left">
+            <div class="page-title" id="pageTitle">Overview &amp; Analytics</div>
+            <span class="live-pill"><span class="pulse"></span> Gateway Online</span>
+        </div>
+        <div class="topbar-actions">
+            <button class="btn" id="autoBtn" onclick="toggleAutoRefresh()">Auto-Refresh: ON (5s)</button>
+            <button class="btn" onclick="refreshAll()">Refresh Now</button>
+            <button class="btn" id="themeBtn" onclick="toggleTheme()">Light Mode</button>
+        </div>
+    </header>
+
+    <main class="content">
+        <!-- OVERVIEW VIEW -->
+        <section id="view-overview" class="view active">
+            <div class="kpi-grid">
+                <div class="card">
+                    <div class="kpi-label">Total Requests</div>
+                    <div class="kpi-value" id="kpiTotalReq">0</div>
+                    <div class="kpi-sub" id="kpiReqSub">0 OK &bull; 0 Rejected</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Total Spend (USD)</div>
+                    <div class="kpi-value" id="kpiTotalCost">$0.000000</div>
+                    <div class="kpi-sub" id="kpiTokensSub">0 total tokens metered</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Semantic Cache Hit Rate</div>
+                    <div class="kpi-value" id="kpiHitRate">0%</div>
+                    <div class="kpi-sub" id="kpiCacheSub">0 entries &bull; Est. saved $0.000000</div>
+                </div>
+                <div class="card">
+                    <div class="kpi-label">Average Latency</div>
+                    <div class="kpi-value" id="kpiLatency">0 ms</div>
+                    <div class="kpi-sub">End-to-end gateway response time</div>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <div class="card-title">Traffic by Tenant Key</div>
+                            <div class="card-subtitle">Live requests vs semantic cache hits per virtual key</div>
+                        </div>
+                    </div>
+                    <div class="chart-box"><canvas id="tenantChart"></canvas></div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <div class="card-title">Semantic Cache Efficiency</div>
+                            <div class="card-subtitle">Cache hits vs upstream LLM calls</div>
+                        </div>
+                    </div>
+                    <div class="chart-box"><canvas id="cacheChart"></canvas></div>
+                </div>
+            </div>
+
+            <div class="card-header" style="margin-bottom:12px;">
+                <div>
+                    <div class="card-title">Upstream Provider Health (Rolling 60s Window)</div>
+                    <div class="card-subtitle">Automatic failover monitors error rate (&ge;50%) and p95 latency (&gt;5000ms)</div>
+                </div>
+            </div>
+            <div class="provider-grid" id="providerGrid"></div>
+
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title">Usage &amp; Cost Metering by Virtual Key</div>
+                        <div class="card-subtitle">Aggregated per-tenant spend, tokens, and cache performance</div>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Virtual Key</th>
+                            <th>Requests</th>
+                            <th>OK</th>
+                            <th>Cache Hits</th>
+                            <th>Rejected</th>
+                            <th>Tokens (In / Out)</th>
+                            <th>Total Cost (USD)</th>
+                            <th>Avg Latency</th>
+                        </tr>
+                        </thead>
+                        <tbody id="usageTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- LIVE PLAYGROUND VIEW -->
+        <section id="view-playground" class="view">
+            <div class="card" style="margin-bottom:18px;">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title">Quick Demo Scenarios (1-Click)</div>
+                        <div class="card-subtitle">Test smart routing, paraphrased semantic cache hits, and budget guardrails live</div>
+                    </div>
+                </div>
+                <div class="preset-row">
+                    <button class="preset-chip" onclick="loadPreset('prism-sk-research-4d5e6f','auto','What is the capital of France?')">Auto &rarr; Fast (Easy)</button>
+                    <button class="preset-chip" onclick="loadPreset('prism-sk-research-4d5e6f','auto','Prove that the square root of 2 is irrational.')">Auto &rarr; Smart (Hard Proof)</button>
+                    <button class="preset-chip" onclick="loadPreset('prism-sk-free-7g8h9i','fast','What is the capital of France?')">Cache Step 1 (Original)</button>
+                    <button class="preset-chip" onclick="loadPreset('prism-sk-free-7g8h9i','fast','Which city is France\'s capital?')">Cache Step 2 (Paraphrase Hit)</button>
+                    <button class="preset-chip" onclick="loadPreset('prism-sk-budget-demo-0j1k2l','fast','Hello world')">402 Budget Exceeded</button>
+                    <button class="preset-chip" onclick="loadPreset('prism-sk-search-1a2b3c','smart','Explain distributed systems')">403 Model Not Allowed</button>
+                </div>
+            </div>
+
+            <div class="pg-grid">
+                <div class="card">
+                    <div class="card-header"><div class="card-title">Request Builder</div></div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+                        <div>
+                            <div class="kpi-label" style="margin-bottom:6px;">Virtual Key</div>
+                            <select id="pgKey" style="width:100%;">
+                                <option value="prism-sk-research-4d5e6f">research (fast, smart, auto)</option>
+                                <option value="prism-sk-free-7g8h9i">free-tier (fast, cache 0.85)</option>
+                                <option value="prism-sk-search-1a2b3c">search (fast, cache 0.92)</option>
+                                <option value="prism-sk-budget-demo-0j1k2l">budget-demo ($0.00001 limit)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <div class="kpi-label" style="margin-bottom:6px;">Model / Alias</div>
+                            <select id="pgModel" style="width:100%;">
+                                <option value="auto">auto (Smart Difficulty Router)</option>
+                                <option value="fast">fast (alpha-small &rarr; beta-small)</option>
+                                <option value="smart">smart (alpha-large &rarr; beta-large)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="kpi-label" style="margin-bottom:6px;">User Prompt</div>
+                    <textarea id="pgPrompt">Prove that the square root of 2 is irrational.</textarea>
+                    <div style="margin-top:14px; display:flex; justify-content:flex-end;">
+                        <button class="btn btn-primary" id="pgSendBtn" onclick="sendPlaygroundRequest()">Send Request &rarr;</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div class="card-title">Live Response &amp; Prism Headers</div>
+                        <span id="pgStatusBadge" class="badge b-indigo">READY</span>
+                    </div>
+                    <div class="header-chips" id="pgHeaders"></div>
+                    <div class="response-pre" id="pgResponse">Click "Send Request" to test POST /v1/chat/completions live.</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- REQUEST LOGS VIEW -->
+        <section id="view-logs" class="view">
+            <div class="card">
+                <div class="card-header">
+                    <div>
+                        <div class="card-title">Recent Request Audit Logs</div>
+                        <div class="card-subtitle">Every data-plane call including cache hits, fallbacks, and rejections</div>
+                    </div>
+                    <div class="filters">
+                        <select id="logKeyFilter" onchange="loadLogs()">
+                            <option value="">All Virtual Keys</option>
+                            <option value="prism-sk-research-4d5e6f">research</option>
+                            <option value="prism-sk-free-7g8h9i">free-tier</option>
+                            <option value="prism-sk-search-1a2b3c">search</option>
+                            <option value="prism-sk-budget-demo-0j1k2l">budget-demo</option>
+                        </select>
+                        <select id="logStatusFilter" onchange="renderLogsTable()">
+                            <option value="">All Statuses</option>
+                            <option value="ok">ok</option>
+                            <option value="cache_hit">cache_hit</option>
+                            <option value="rejected">rejected (all)</option>
+                            <option value="upstream_error">upstream_error</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Request ID</th>
+                            <th>Virtual Key</th>
+                            <th>Requested</th>
+                            <th>Provider / Model</th>
+                            <th>Status</th>
+                            <th>Cache</th>
+                            <th>Route / Fallback</th>
+                            <th>Tokens</th>
+                            <th>Cost (USD)</th>
+                            <th>Latency</th>
+                        </tr>
+                        </thead>
+                        <tbody id="logsTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+    let autoRefresh = true;
+    let timer = null;
+    let tenantChart = null;
+    let cacheChart = null;
+    let cachedLogs = [];
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function switchView(name, btn) {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('view-' + name).classList.add('active');
+      if (btn) btn.classList.add('active');
+      const titles = {
+        overview: 'Overview & Analytics',
+        playground: 'Live API Playground',
+        logs: 'Request Audit Logs'
+      };
+      document.getElementById('pageTitle').textContent = titles[name] || 'Prism Console';
+      if (name === 'logs') loadLogs();
+    }
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      const isDark = root.getAttribute('data-theme') === 'dark';
+      root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+      document.getElementById('themeBtn').textContent = isDark ? 'Dark Mode' : 'Light Mode';
+    }
+
+    function toggleAutoRefresh() {
+      autoRefresh = !autoRefresh;
+      document.getElementById('autoBtn').textContent = autoRefresh ? 'Auto-Refresh: ON (5s)' : 'Auto-Refresh: OFF';
+      if (autoRefresh) startTimer(); else clearInterval(timer);
+    }
+
+    function startTimer() {
+      clearInterval(timer);
+      timer = setInterval(() => { if (autoRefresh) refreshAll(); }, 5000);
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadUsage(), loadCacheStats(), loadProvidersHealth(), loadLogs()]);
+    }
+
+    async function loadUsage() {
+      try {
+        const res = await fetch('/admin/usage');
+        const data = await res.json();
+        const s = data.summary || {};
+
+        document.getElementById('kpiTotalReq').textContent = (s.total_requests || 0).toLocaleString();
+        document.getElementById('kpiReqSub').textContent = `${s.ok_requests || 0} OK • ${s.cache_hits || 0} Cached • ${s.rejected_requests || 0} Rejected`;
+        document.getElementById('kpiTotalCost').textContent = '$' + Number(s.total_cost_usd || 0).toFixed(6);
+        document.getElementById('kpiTokensSub').textContent = `${(s.total_tokens || 0).toLocaleString()} total tokens metered`;
+        document.getElementById('kpiLatency').textContent = (s.avg_latency_ms || 0) + ' ms';
+
+        const rows = data.by_key || [];
+        const tbody = document.getElementById('usageTableBody');
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px;">No traffic logged yet. Open Live API Playground to send your first request!</td></tr>';
+        } else {
+          tbody.innerHTML = rows.map(r => `
+            <tr>
+              <td class="mono">${esc(r.virtual_key)}</td>
+              <td><strong>${r.total_requests}</strong></td>
+              <td><span class="badge b-green">${r.ok_requests}</span></td>
+              <td><span class="badge b-cyan">${r.cache_hits}</span></td>
+              <td><span class="badge ${r.rejected_requests > 0 ? 'b-rose' : 'b-indigo'}">${r.rejected_requests}</span></td>
+              <td class="mono">${r.prompt_tokens} / ${r.completion_tokens}</td>
+              <td class="mono">$${Number(r.total_cost_usd || 0).toFixed(6)}</td>
+              <td class="mono">${r.avg_latency_ms} ms</td>
+            </tr>
+          `).join('');
+        }
+
+        updateTenantChart(rows);
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadCacheStats() {
+      try {
+        const res = await fetch('/admin/cache/stats');
+        const d = await res.json();
+        document.getElementById('kpiHitRate').textContent = (d.hit_rate_percent || 0) + '%';
+        document.getElementById('kpiCacheSub').textContent =
+          `${d.cached_entries || 0} vector entries • Est. saved $${Number(d.estimated_cost_saved_usd || 0).toFixed(6)}`;
+        updateCacheChart(d.cache_hits || 0, d.cache_misses || 0);
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadProvidersHealth() {
+      try {
+        const res = await fetch('/admin/providers/health');
+        const d = await res.json();
+        const grid = document.getElementById('providerGrid');
+        grid.innerHTML = (d.providers || []).map(p => {
+          const ok = p.status === 'healthy';
+          return `
+            <div class="provider-card">
+              <div class="provider-top">
+                <div class="provider-name">${esc(p.provider)} Provider</div>
+                <span class="badge ${ok ? 'b-green' : 'b-rose'}">${esc(p.status)}</span>
+              </div>
+              <div class="provider-metrics">
+                <div><div class="pm-label">Requests (60s)</div><div class="pm-val">${p.requests_last_60s}</div></div>
+                <div><div class="pm-label">Error Rate</div><div class="pm-val">${(p.error_rate * 100).toFixed(1)}%</div></div>
+                <div><div class="pm-label">p95 Latency</div><div class="pm-val">${p.p95_latency_ms} ms</div></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadLogs() {
+      try {
+        const key = document.getElementById('logKeyFilter').value;
+        const url = key ? `/admin/logs?key=${encodeURIComponent(key)}&limit=100` : '/admin/logs?limit=100';
+        const res = await fetch(url);
+        const d = await res.json();
+        cachedLogs = d.logs || [];
+        renderLogsTable();
+      } catch (e) { console.error(e); }
+    }
+
+    function renderLogsTable() {
+      const statusFilter = document.getElementById('logStatusFilter').value;
+      const filtered = cachedLogs.filter(l => {
+        if (!statusFilter) return true;
+        if (statusFilter === 'rejected') return (l.status || '').startsWith('rejected');
+        return l.status === statusFilter;
+      });
+
+      const tbody = document.getElementById('logsTableBody');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--text-muted);padding:24px;">No matching request logs found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(l => {
+        let statusClass = 'b-indigo';
+        if (l.status === 'ok') statusClass = 'b-green';
+        else if (l.status === 'cache_hit') statusClass = 'b-cyan';
+        else if ((l.status || '').startsWith('rejected') || l.status === 'upstream_error') statusClass = 'b-rose';
+
+        const timeStr = l.created_at ? new Date(l.created_at).toLocaleTimeString() : '-';
+        const prov = l.resolved_provider ? `${l.resolved_provider}/${l.resolved_model}` : '—';
+        const routeBadge = l.route_reason ? `<span class="badge b-indigo">${esc(l.route_reason)}</span>` : '';
+        const fbBadge = l.fallback ? ` <span class="badge b-amber">FALLBACK</span>` : '';
+
+        return `
+          <tr>
+            <td class="mono">${esc(timeStr)}</td>
+            <td class="mono">${esc(l.request_id)}</td>
+            <td class="mono">${esc(l.virtual_key || 'anonymous')}</td>
+            <td class="mono">${esc(l.requested_model)}</td>
+            <td class="mono">${esc(prov)}</td>
+            <td><span class="badge ${statusClass}">${esc(l.status)}</span></td>
+            <td><span class="badge ${l.cache === 'hit' ? 'b-cyan' : 'b-indigo'}">${esc(l.cache)}</span></td>
+            <td>${routeBadge}${fbBadge || (routeBadge ? '' : '—')}</td>
+            <td class="mono">${l.prompt_tokens}/${l.completion_tokens}</td>
+            <td class="mono">$${Number(l.cost_usd || 0).toFixed(6)}</td>
+            <td class="mono">${l.latency_ms} ms</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function updateTenantChart(rows) {
+      if (!window.Chart) return;
+      const labels = rows.map(r => (r.virtual_key || '').replace('prism-sk-', ''));
+      const okData = rows.map(r => r.ok_requests || 0);
+      const hitData = rows.map(r => r.cache_hits || 0);
+      const rejData = rows.map(r => r.rejected_requests || 0);
+
+      if (tenantChart) tenantChart.destroy();
+      tenantChart = new Chart(document.getElementById('tenantChart'), {
+        type: 'bar',
+        data: {
+          labels: labels.length ? labels : ['No Traffic'],
+          datasets: [
+            { label: 'LLM Calls (OK)', data: okData.length ? okData : [0], backgroundColor: '#6366f1', borderRadius: 6 },
+            { label: 'Cache Hits', data: hitData.length ? hitData : [0], backgroundColor: '#06b6d4', borderRadius: 6 },
+            { label: 'Rejected', data: rejData.length ? rejData : [0], backgroundColor: '#f43f5e', borderRadius: 6 }
+          ]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: '#94a3b8' } } },
+          scales: {
+            x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: '#94a3b8', precision: 0 }, grid: { color: 'rgba(148,163,184,0.12)' } }
+          }
+        }
+      });
+    }
+
+    function updateCacheChart(hits, misses) {
+      if (!window.Chart) return;
+      if (cacheChart) cacheChart.destroy();
+      const empty = hits === 0 && misses === 0;
+      cacheChart = new Chart(document.getElementById('cacheChart'), {
+        type: 'doughnut',
+        data: {
+          labels: empty ? ['No Data Yet'] : ['Semantic Cache Hits', 'Upstream Misses'],
+          datasets: [{
+            data: empty ? [1] : [hits, misses],
+            backgroundColor: empty ? ['#334155'] : ['#06b6d4', '#6366f1'],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false, cutout: '68%',
+          plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8' } } }
+        }
+      });
+    }
+
+    function loadPreset(key, model, prompt) {
+      document.getElementById('pgKey').value = key;
+      document.getElementById('pgModel').value = model;
+      document.getElementById('pgPrompt').value = prompt;
+    }
+
+    async function sendPlaygroundRequest() {
+      const btn = document.getElementById('pgSendBtn');
+      const key = document.getElementById('pgKey').value;
+      const model = document.getElementById('pgModel').value;
+      const prompt = document.getElementById('pgPrompt').value.trim();
+      if (!prompt) return;
+
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+      const t0 = performance.now();
+
+      try {
+        const res = await fetch('/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + key
+          },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] })
+        });
+        const elapsed = Math.round(performance.now() - t0);
+        const text = await res.text();
+
+        const badge = document.getElementById('pgStatusBadge');
+        badge.textContent = `HTTP ${res.status} • ${elapsed} ms`;
+        badge.className = 'badge ' + (res.ok ? 'b-green' : 'b-rose');
+
+        const headers = ['x-prism-provider', 'x-prism-cache', 'x-prism-fallback', 'x-prism-cost-usd'];
+        document.getElementById('pgHeaders').innerHTML = headers
+          .map(h => res.headers.get(h) !== null
+            ? `<span class="badge ${h === 'x-prism-cache' && res.headers.get(h) === 'hit' ? 'b-cyan' : 'b-indigo'}">${h}: ${esc(res.headers.get(h))}</span>`
+            : '')
+          .join('');
+
+        try {
+          document.getElementById('pgResponse').textContent = JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+          document.getElementById('pgResponse').textContent = text;
+        }
+        refreshAll();
+      } catch (e) {
+        document.getElementById('pgResponse').textContent = 'Request failed: ' + e.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Send Request ->';
+      }
+    }
+
+    refreshAll();
+    startTimer();
+</script>
+</body>
+</html>
